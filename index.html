@@ -868,15 +868,33 @@ ${SITE_URL}`,ag);return}
 
 /* ===== THE MISSING LINK (daily) ===== */
 let LINK=null,LINKPOOL=null;
-/* Nationality = the national sides a player appears for on our scorecards. Uncapped players have none, so no bonus is given for them. */
+/* Nationality = the national sides a player appears for on our scorecards. For uncapped players it is every country
+   whose domestic cricket they have played (counties, Australian states, NZ provinces, and Indian, South African,
+   Sri Lankan and Irish domestic events). Franchise leagues and The Hundred don't count. Someone who has played
+   domestic cricket in two countries counts as both, so the bonus is only given when there is no overlap. */
 const NAT_SIDES=new Set(["England","Australia","India","South Africa","New Zealand","Pakistan","Sri Lanka","West Indies","Bangladesh","Afghanistan","Zimbabwe","Ireland","Scotland","Netherlands","Namibia","Canada","Kenya","United States of America","Bermuda","United Arab Emirates","Hong Kong","Nepal","Oman","Papua New Guinea","Italy","Denmark","Germany","Jersey","Guernsey","Uganda","Singapore","Malaysia","Nigeria"]);
-function natsOf(i){const s=new Set();for(const x of NET.mem[i]){const t=NET.teams[NET.sheets[x][1]];if(NAT_SIDES.has(t))s.add(t)}return s}
+const DOM_TEAM=new Map([...["Derbyshire","Durham","Essex","Glamorgan","Gloucestershire","Hampshire","Kent","Lancashire","Leicestershire","Middlesex","Northamptonshire","Nottinghamshire","Somerset","Surrey","Sussex","Warwickshire","Worcestershire","Yorkshire"].map(t=>[t,"England"]),
+  ...["New South Wales","Queensland","Victoria","Tasmania","South Australia","Western Australia"].map(t=>[t,"Australia"]),
+  ...["Auckland","Canterbury","Central Districts","Northern Districts","Otago","Wellington"].map(t=>[t,"New Zealand"])]);
+const DOM_EV=[[/Syed Mushtaq Ali|Ranji Trophy|Vijay Hazare/,"India"],[/CSA |Ram Slam|MiWAY|Momentum One|Sunfoil|Mzansi/,"South Africa"],[/Major Clubs|Major League Tournament/,"Sri Lanka"],[/Inter-Provincial/,"Ireland"]];
+function natsOf(i){const s=new Set(),dom=new Set();for(const x of NET.mem[i]){const sh=NET.sheets[x],t=NET.teams[sh[1]];if(NAT_SIDES.has(t)){s.add(t);continue}
+    let k=DOM_TEAM.get(t);if(!k){const e=NET.events[NET.matches[sh[0]][2]];for(const [r,n] of DOM_EV)if(r.test(e)){k=n;break}}if(k)dom.add(k)}
+  return s.size?s:dom}
 const LINK_BONUS=5;
 function linkBonus(ans,t){const a=natsOf(ans),b=natsOf(t);if(!a.size||!b.size)return 0;for(const n of a)if(b.has(n))return 0;return LINK_BONUS}
 function linksFor(t){const seen=new Map();const a=NET.mem[t];for(let k=a.length-1;k>=0;k--){for(const o of NET.sp[a[k]])if(NET.dist[o]===1&&!seen.has(o))seen.set(o,a[k])}return [...seen.entries()]}
 function linkPool(){if(!LINKPOOL){LINKPOOL=sixPool().slice();const r=mulberry(2022);for(let i=LINKPOOL.length-1;i>0;i--){const j=Math.floor(r()*(i+1));[LINKPOOL[i],LINKPOOL[j]]=[LINKPOOL[j],LINKPOOL[i]]}}return LINKPOOL}
-function loadLink(){const d=londonDate(),pool=linkPool(),six=sixPool(),n=dayNo(d),L6=six[((n%six.length)+six.length)%six.length];
-  let k=((n%pool.length)+pool.length)%pool.length;if(pool[k]===L6)k=(k+1)%pool.length;const t=pool[k];
+function linkTarget(d){const pool=linkPool(),six=sixPool(),n=dayNo(d),L6=six[((n%six.length)+six.length)%six.length];
+  let k=((n%pool.length)+pool.length)%pool.length;if(pool[k]===L6)k=(k+1)%pool.length;return pool[k]}
+/* Back-pay: the overseas bonus missed uncapped players until 30 Nov 2026. Top up any finished day since the bonus began
+   (24 Nov) that scored less than it should have. The top-up is stored separately as "linkfix:DATE", so it is only paid once. */
+function backpayLink(){const all=store.get("link_daily",{});let ch=false;
+  for(const [d,sv] of Object.entries(all)){const k="link:"+d,f="linkfix:"+d;
+    if(d<"2026-11-24"||!sv.done||sv.gaveUp||sv.found==null||!(k in daily))continue;
+    const want=Math.max(1,5-(sv.wides||0))+linkBonus(sv.found,linkTarget(d)),have=daily[k]+(daily[f]||0);
+    if(want>have){daily[f]=(daily[f]||0)+want-have;ch=true}}
+  if(ch){store.set("mk_daily",daily);renderCareer()}}
+function loadLink(){const d=londonDate(),t=linkTarget(d);
   const sv=(store.get("link_daily",{}))[d]||{};
   LINK={date:d,t,links:linksFor(t),wides:sv.wides||0,done:!!sv.done,found:sv.found??null,gaveUp:!!sv.gaveUp,msg:""};
   if(LINK.found!=null){const h=LINK.links.find(l=>l[0]===LINK.found);if(h)LINK.links=[h,...LINK.links.filter(l=>l!==h)]}}
@@ -884,12 +902,12 @@ function saveLink(){const all=store.get("link_daily",{});all[LINK.date]={wides:L
 async function renderLink(){const box=$("#missing");
   if(!NET){box.innerHTML=`<p class="note">Loading every men's match on Cricsheet…</p>`;
     try{await loadNet()}catch(e){box.innerHTML=`<p class="note">Couldn't load the network data. Check your connection and open this tab again.</p>`;return}}
-  if(!LINK||LINK.date!==londonDate())loadLink();drawLink()}
+  backpayLink();if(!LINK||LINK.date!==londonDate())loadLink();drawLink()}
 function drawLink(){const L=LINK,box=$("#missing");
   let ptsHTML="";
-  if(L.done){const bonus=L.gaveUp?0:linkBonus(L.found,L.t);const a=award("link:"+L.date,L.gaveUp?0:Math.max(1,5-L.wides)+bonus);sendPlay("link",L.date,L.gaveUp?"lost":"won");ptsHTML=L.gaveUp?duckHTML(`The Missing Link #${dayNo(L.date)}`,"Copy result for the group chat"):`<div class="result-mini">${bonus?`<div class="ptsline">🌍 Overseas bonus: ${esc(nName(L.found))} (${esc([...natsOf(L.found)].join("/"))}) and ${esc(nName(L.t))} (${esc([...natsOf(L.t)].join("/"))}) played for different countries, +${bonus} points</div>`:""}${ptsLine(a)}</div>`}
+  if(L.done){const bonus=L.gaveUp?0:linkBonus(L.found,L.t);const a0=award("link:"+L.date,L.gaveUp?0:Math.max(1,5-L.wides)+bonus),a={pts:a0.pts+(daily["linkfix:"+L.date]||0),fresh:a0.fresh};sendPlay("link",L.date,L.gaveUp?"lost":"won");ptsHTML=L.gaveUp?duckHTML(`The Missing Link #${dayNo(L.date)}`,"Copy result for the group chat"):`<div class="result-mini">${bonus?`<div class="ptsline">🌍 Overseas bonus: ${esc(nName(L.found))} (${esc([...natsOf(L.found)].join("/"))}) and ${esc(nName(L.t))} (${esc([...natsOf(L.t)].join("/"))}) are from different countries, +${bonus} points</div>`:""}${ptsLine(a)}</div>`}
   box.innerHTML=`<div class="sec-head"><h2>The Missing Link #${dayNo(L.date)}</h2><span class="qprog">New player at midnight (UK)</span></div>
-   <p class="note">Today's cricketer regrets that he never played with Mullaney, but he shared an XI with at least one of his teammates. Name a Mullaney teammate who played alongside him. 5 points for a correct answer, minus 1 for each wide. Bonus 5 points if your link played international cricket for a different country to today's player.</p>
+   <p class="note">Today's cricketer regrets that he never played with Mullaney, but he shared an XI with at least one of his teammates. Name a Mullaney teammate who played alongside him. 5 points for a correct answer, minus 1 for each wide. Bonus 5 points if your link is from a different country to today's player (their national side, or for uncapped players the country of their domestic cricket).</p>
    <section class="panel"><div class="sixtop"><div><div class="lbl2">Mystery link to</div><div class="target">${esc(nName(L.t))}</div><div class="sub2">${esc(recentTeams(L.t).join(" · "))}</div></div>
      <div class="scorebox"><div><div class="big">${L.links.length}</div><small>possible links</small></div><div><div class="big">${L.wides}</div><small>wides</small></div></div></div>
     ${L.done?"":`<div class="entry sugg-wrap"><input id="lguess" autocomplete="off" spellcheck="false" placeholder="A Mullaney teammate…" aria-label="Name the missing link"><ul class="sugg" id="lsugg" hidden role="listbox"></ul><button class="btn ghost" id="lgive">Show me</button></div>
@@ -951,7 +969,7 @@ function drawDay(){const G=DAY,x=G.x,box=$("#daylife"),n=x.w.length;
    <p class="note">Pull on the whites: take yourself back to a glorious day when Mullaney had the ball in his hand. You get the opposition, each batter's position in the order and how he got them. Name every batter he dismissed. ${DAY_PTS} points a wicket, minus 1 for each wide. ${DAY_MAXW} wides and you are taken out of the attack.</p>
    <section class="panel"><div class="sixtop"><div><div class="lbl2">${esc(fmtD(x.d))} · ${esc(x.c)}</div><div class="target">v ${esc(x.o)}</div><div class="sub2">${esc(x.v)}${G.done?` · ${esc(x.r)}`:""}</div></div>
      <div class="scorebox"><div><div class="big">${esc(x.fig)}</div><small>${esc(x.ov)} overs</small></div><div><div class="big">${G.found.length}/${n}</div><small>named</small></div><div><div class="big">${G.wides}</div><small>wides</small></div></div></div>
-    ${G.done?"":`<div class="entry sugg-wrap"><input id="dguess" autocomplete="off" spellcheck="false" placeholder="Name a batter he dismissed…" aria-label="Name a batter Mullaney dismissed"><ul class="sugg" id="dsugg" hidden role="listbox"></ul><button class="btn ghost" id="dgive">Show me</button></div>`}
+    ${G.done?"":`<div class="entry sugg-wrap"><input id="dguess" autocomplete="off" spellcheck="false" placeholder="Name a batter he dismissed…" aria-label="Name a batter Mullaney dismissed"><ul class="sugg" id="daysugg" hidden role="listbox"></ul><button class="btn" id="dgo">Guess</button><button class="btn ghost" id="dgive">Show me</button></div>`}
     <div class="flash" id="dmsg">${esc(G.msg||(G.done?(G.found.length===n?"Golden arm. You named the lot.":"Stumps. Here's how the day went."):""))}</div>
     <ol class="dwk">${x.w.map((w,i)=>{const got=G.found.includes(i),show=got||G.done;
       return `<li class="${got?"got":G.done?"miss":""}"><span class="no">${i+1}</span><div><span class="who">${show?esc(name(w[0])):"? ? ?"}</span>
@@ -963,12 +981,17 @@ function drawDay(){const G=DAY,x=G.x,box=$("#daylife"),n=x.w.length;
   if(G.done){const ag=$("#daylife .resagain");ag.onclick=()=>copyText(share(),ag);return}
   $("#dgive").onclick=()=>{G.done=true;G.msg="";saveDay();drawDay()};
   const pool=PL.map((p,i)=>i);
-  suggestBox($("#dguess"),$("#dsugg"),q=>matchNames(q,pool,name).map(i=>({label:name(i),i})),it=>{
+  const guess=it=>{
     const k=x.w.findIndex(w=>w[0]===it.i);
     if(k>=0&&G.found.includes(k))G.msg=`You've already got ${name(it.i)}.`;
     else if(k>=0){G.found.push(k);G.msg=`Gone! ${name(it.i)}, batting at No. ${x.w[k][1]}: ${howOut(x.w[k])}.`}
     else{G.wides++;G.msg=`Wide. ${name(it.i)} survived Mullaney that day.`}
-    saveDay();drawDay();const g=$("#dguess");if(g)g.focus()});
+    saveDay();drawDay();const g=$("#dguess");if(g)g.focus()};
+  suggestBox($("#dguess"),$("#daysugg"),q=>matchNames(q,pool,name).map(i=>({label:name(i),i})),guess);
+  /* Guess button: takes an exact name, or the only suggestion. Otherwise asks for a pick, so a half-typed name never costs a wide */
+  $("#dgo").onclick=()=>{const q=$("#dguess").value,m=matchNames(q,pool,name),ex=m.find(i=>norm(name(i))===norm(q)),i=ex??(m.length===1?m[0]:null);
+    if(i==null){$("#dmsg").textContent=q.trim().length<2?"Type at least two letters of a name.":m.length?"More than one player matches. Pick a name from the list.":`No player found for "${q.trim()}".`;$("#dguess").focus();return}
+    guess({i})};
   $("#dguess").focus({preventScroll:true});
 }
 
