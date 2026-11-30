@@ -868,16 +868,18 @@ ${SITE_URL}`,ag);return}
 
 /* ===== THE MISSING LINK (daily) ===== */
 let LINK=null,LINKPOOL=null;
-/* Nationality = the national sides a player appears for on our scorecards. For uncapped players it is every country
-   whose domestic cricket they have played (counties, Australian states, NZ provinces, and Indian, South African,
-   Sri Lankan and Irish domestic events). Franchise leagues and The Hundred don't count. Someone who has played
-   domestic cricket in two countries counts as both, so the bonus is only given when there is no overlap. */
+/* Nationality = country of birth (Wikidata place of birth, stored in net.json as "born"). Caribbean islands count as
+   West Indies, and England, Scotland, Wales and Northern Ireland are all "United Kingdom". Where Wikidata has no
+   birthplace, fall back to the national sides a player appears for, or for uncapped players every country whose
+   domestic cricket he has played (franchise leagues and The Hundred don't count). */
 const NAT_SIDES=new Set(["England","Australia","India","South Africa","New Zealand","Pakistan","Sri Lanka","West Indies","Bangladesh","Afghanistan","Zimbabwe","Ireland","Scotland","Netherlands","Namibia","Canada","Kenya","United States of America","Bermuda","United Arab Emirates","Hong Kong","Nepal","Oman","Papua New Guinea","Italy","Denmark","Germany","Jersey","Guernsey","Uganda","Singapore","Malaysia","Nigeria"]);
-const DOM_TEAM=new Map([...["Derbyshire","Durham","Essex","Glamorgan","Gloucestershire","Hampshire","Kent","Lancashire","Leicestershire","Middlesex","Northamptonshire","Nottinghamshire","Somerset","Surrey","Sussex","Warwickshire","Worcestershire","Yorkshire"].map(t=>[t,"England"]),
+const NAT_AS={England:"United Kingdom",Scotland:"United Kingdom",Jersey:"United Kingdom",Guernsey:"United Kingdom","United States of America":"United States"};
+const DOM_TEAM=new Map([...["Derbyshire","Durham","Essex","Glamorgan","Gloucestershire","Hampshire","Kent","Lancashire","Leicestershire","Middlesex","Northamptonshire","Nottinghamshire","Somerset","Surrey","Sussex","Warwickshire","Worcestershire","Yorkshire"].map(t=>[t,"United Kingdom"]),
   ...["New South Wales","Queensland","Victoria","Tasmania","South Australia","Western Australia"].map(t=>[t,"Australia"]),
   ...["Auckland","Canterbury","Central Districts","Northern Districts","Otago","Wellington"].map(t=>[t,"New Zealand"])]);
 const DOM_EV=[[/Syed Mushtaq Ali|Ranji Trophy|Vijay Hazare/,"India"],[/CSA |Ram Slam|MiWAY|Momentum One|Sunfoil|Mzansi/,"South Africa"],[/Major Clubs|Major League Tournament/,"Sri Lanka"],[/Inter-Provincial/,"Ireland"]];
-function natsOf(i){const s=new Set(),dom=new Set();for(const x of NET.mem[i]){const sh=NET.sheets[x],t=NET.teams[sh[1]];if(NAT_SIDES.has(t)){s.add(t);continue}
+function natsOf(i){const b=(NET.born||{})[i];if(b)return new Set([b]);
+  const s=new Set(),dom=new Set();for(const x of NET.mem[i]){const sh=NET.sheets[x],t=NET.teams[sh[1]];if(NAT_SIDES.has(t)){s.add(NAT_AS[t]||t);continue}
     let k=DOM_TEAM.get(t);if(!k){const e=NET.events[NET.matches[sh[0]][2]];for(const [r,n] of DOM_EV)if(r.test(e)){k=n;break}}if(k)dom.add(k)}
   return s.size?s:dom}
 const LINK_BONUS=5;
@@ -886,7 +888,7 @@ function linksFor(t){const seen=new Map();const a=NET.mem[t];for(let k=a.length-
 function linkPool(){if(!LINKPOOL){LINKPOOL=sixPool().slice();const r=mulberry(2022);for(let i=LINKPOOL.length-1;i>0;i--){const j=Math.floor(r()*(i+1));[LINKPOOL[i],LINKPOOL[j]]=[LINKPOOL[j],LINKPOOL[i]]}}return LINKPOOL}
 function linkTarget(d){const pool=linkPool(),six=sixPool(),n=dayNo(d),L6=six[((n%six.length)+six.length)%six.length];
   let k=((n%pool.length)+pool.length)%pool.length;if(pool[k]===L6)k=(k+1)%pool.length;return pool[k]}
-/* Back-pay: the overseas bonus missed uncapped players until 30 Nov 2026. Top up any finished day since the bonus began
+/* Back-pay: until 30 Nov 2026 the overseas bonus missed uncapped players; it now goes on country of birth. Top up any finished day since the bonus began
    (24 Nov) that scored less than it should have. The top-up is stored separately as "linkfix:DATE", so it is only paid once. */
 function backpayLink(){const all=store.get("link_daily",{});let ch=false;
   for(const [d,sv] of Object.entries(all)){const k="link:"+d,f="linkfix:"+d;
@@ -905,9 +907,9 @@ async function renderLink(){const box=$("#missing");
   backpayLink();if(!LINK||LINK.date!==londonDate())loadLink();drawLink()}
 function drawLink(){const L=LINK,box=$("#missing");
   let ptsHTML="";
-  if(L.done){const bonus=L.gaveUp?0:linkBonus(L.found,L.t);const a0=award("link:"+L.date,L.gaveUp?0:Math.max(1,5-L.wides)+bonus),a={pts:a0.pts+(daily["linkfix:"+L.date]||0),fresh:a0.fresh};sendPlay("link",L.date,L.gaveUp?"lost":"won");ptsHTML=L.gaveUp?duckHTML(`The Missing Link #${dayNo(L.date)}`,"Copy result for the group chat"):`<div class="result-mini">${bonus?`<div class="ptsline">🌍 Overseas bonus: ${esc(nName(L.found))} (${esc([...natsOf(L.found)].join("/"))}) and ${esc(nName(L.t))} (${esc([...natsOf(L.t)].join("/"))}) are from different countries, +${bonus} points</div>`:""}${ptsLine(a)}</div>`}
+  if(L.done){const bonus=L.gaveUp?0:linkBonus(L.found,L.t);const a0=award("link:"+L.date,L.gaveUp?0:Math.max(1,5-L.wides)+bonus),a={pts:a0.pts+(daily["linkfix:"+L.date]||0),fresh:a0.fresh};sendPlay("link",L.date,L.gaveUp?"lost":"won");ptsHTML=L.gaveUp?duckHTML(`The Missing Link #${dayNo(L.date)}`,"Copy result for the group chat"):`<div class="result-mini">${bonus&&a.pts?ptsLine(a).replace(/<\/div>$/,` (including ${bonus} points overseas bonus)</div>`):ptsLine(a)}</div>`}
   box.innerHTML=`<div class="sec-head"><h2>The Missing Link #${dayNo(L.date)}</h2><span class="qprog">New player at midnight (UK)</span></div>
-   <p class="note">Today's cricketer regrets that he never played with Mullaney, but he shared an XI with at least one of his teammates. Name a Mullaney teammate who played alongside him. 5 points for a correct answer, minus 1 for each wide. Bonus 5 points if your link is from a different country to today's player (their national side, or for uncapped players the country of their domestic cricket).</p>
+   <p class="note">Today's cricketer regrets that he never played with Mullaney, but he shared an XI with at least one of his teammates. Name a Mullaney teammate who played alongside him. 5 points for a correct answer, minus 1 for each wide. Bonus 5 points if your link was born in a different country to today's player.</p>
    <section class="panel"><div class="sixtop"><div><div class="lbl2">Mystery link to</div><div class="target">${esc(nName(L.t))}</div><div class="sub2">${esc(recentTeams(L.t).join(" · "))}</div></div>
      <div class="scorebox"><div><div class="big">${L.links.length}</div><small>possible links</small></div><div><div class="big">${L.wides}</div><small>wides</small></div></div></div>
     ${L.done?"":`<div class="entry sugg-wrap"><input id="lguess" autocomplete="off" spellcheck="false" placeholder="A Mullaney teammate…" aria-label="Name the missing link"><ul class="sugg" id="lsugg" hidden role="listbox"></ul><button class="btn ghost" id="lgive">Show me</button></div>
